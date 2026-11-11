@@ -15,7 +15,7 @@ requires-python = ">=3.12"
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.11",
-    "rankfield[store] @ git+https://github.com/mhalle/rankfield.git@v0.3.10",
+    "rankfield[store] @ https://github.com/mhalle/rankfield/archive/refs/tags/v0.3.10.zip",
     "pydantic>=2.6",
     "click>=8.1",
     "scikit-image>=0.22",
