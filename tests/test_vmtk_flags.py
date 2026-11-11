@@ -17,7 +17,7 @@ from thalweg.vmtk import Centerlines, ReferenceSystems
 EXPECTED = {
     "centerline_attributes": ("vmtk_two_point_cells",),
     "resample_centerlines": ("vmtk_cell_data",),
-    "extract_branches": ("vmtk_steps", "vmtk_merge", "vmtk_float32", "vmtk_last_tract"),
+    "extract_branches": ("vmtk_steps", "vmtk_merge", "vmtk_float32", "vmtk_last_tract", "vmtk_tip_exit"),
     "bifurcation_reference_systems": ("vmtk_float32",),
     "offset_attributes": ("vmtk_interp",),
     "merge_centerlines": ("vmtk_float32", "vmtk_cell_data"),
@@ -111,6 +111,9 @@ def _scenario(name, flag, o):
     if name == "extract_branches":
         if flag in ("vmtk_merge", "vmtk_last_tract"):          # a daughter back beside the root
             return (Centerlines.from_npz(HAIRPIN / "attributes.npz"),), {}
+        if flag == "vmtk_tip_exit":                             # a line leaving a tube at its tip
+            from phantoms import tip_exit_pair
+            return (V.centerline_attributes(Centerlines.from_lines(*tip_exit_pair())),), {}
         return (L("attributes"),), {}
     if name == "centerline_attributes":                        # a two-point centerline
         return (Centerlines.from_lines([np.array([[0.0, 0, 0], [1, 2, 3]]), np.eye(3)]),), {}

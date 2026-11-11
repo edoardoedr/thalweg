@@ -45,3 +45,16 @@ def y_tree():
     left = np.array([top, top + 25.0 * np.array([-0.6, 0.0, 0.8])])
     right = np.array([top, top + 25.0 * np.array([0.6, 0.3, 0.74])])
     return [trunk, left, right], [np.array([3.0, 3.0]), np.array([2.2, 2.2]), np.array([1.8, 1.8])]
+
+
+def tip_exit_pair():
+    """Two source-to-tip lines (0.3 mm spacing) whose second leaves the first's tube only at its tip:
+    a straight line (radius 1 mm, 10 mm) and a thinner one (0.5 mm) drifting to 0.5 mm off its axis,
+    whose last point lies 0.003 mm outside the straight one's tube (vmtk's ``vmtk_tip_exit`` defect,
+    thalweg.vmtk.branches)."""
+    x = np.arange(0, 10.0001, 0.3)
+    straight = np.c_[x, 0 * x, 0 * x]
+    xb = np.arange(0, 8.0001, 0.3)
+    drift = np.c_[xb, np.minimum(xb / 4, 0.5), 0 * xb]
+    drift = np.vstack([drift, [drift[-1, 0] + 0.3, 1.003, 0.0]])
+    return [straight, drift], [np.ones(len(straight)), np.full(len(drift), 0.5)]

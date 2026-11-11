@@ -112,7 +112,7 @@ need the user's permission.
   the reproduction tests pin. docs/validation.md §5.
 - **The vmtk port's flag convention:** every public `thalweg.vmtk` function defaults to the
   correct behavior; `vmtk_<name>=True` reproduces a vmtk or VTK defect (`vmtk_float32`,
-  `vmtk_steps`, `vmtk_merge`, `vmtk_last_tract`, `vmtk_interp`, `vmtk_fallback`, `vmtk_cell_data`,
+  `vmtk_steps`, `vmtk_merge`, `vmtk_last_tract`, `vmtk_tip_exit`, `vmtk_interp`, `vmtk_fallback`, `vmtk_cell_data`,
   `vmtk_discard_smoothing`, `vmtk_two_point_cells`), each documented with its measured effect in
   its module docstring. Small vmtk fixtures (`tests/fixtures/vmtk_oracle/<name>/`, ~0.4 MB,
   `vmtk_centerline_oracle.py small`) protect the grouping rules without case data. `thalweg.vmtk.VMTK_FLAGS`

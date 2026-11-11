@@ -62,6 +62,21 @@ comparison):
   fixture pins the rule itself: three candidates for one decision, and the first, the deepest and
   the last are three different tracts (a first-candidate rule differs from both; on the case it
   gives 587 tracts instead of 637).
+- ``vmtk_tip_exit``: when a centerline leaves another's tube only within the last sub-step of its
+  last segment (its tip lies just outside a sibling's tube, the rest of it inside), the exit
+  search returns pcoord ~1 there, so the splitting point IS the last point. ``SplitCenterline``
+  then drops that point as a duplicate of the last one, and the last tract keeps the last point
+  alone: a one-point cell, after a blanked tract, in a group of its own. Every consumer that reads
+  a cell's last segment walks off it (vmtk's ``bifurcation_vectors`` reads point ``n - 2 = -1``;
+  :func:`.vectors.bifurcation_vectors` raises). The default does not split there: an exit that
+  lands on the last point (the same duplicate test, same arithmetic) is dropped with its touching
+  point, so the line stays in the tube it never leaves before its end and is grouped as such. On
+  the PD-1-Lung-00043 lung arteries (597 tip paths, 0.3 mm) one centerline does this: with the
+  flag 10789 cells and 1631 groups, one of them a one-point cell, and ``bifurcation_vectors``
+  fails; by default 10787 cells, 1630 groups. The veins (506 paths) and airways (264) of the same
+  case, and the oracles, have no such exit, and their output is the same either way. The
+  ``tip_exit`` pair (tests/phantoms.py) pins it: a line drifting inside a straight one's tube and
+  ending 0.003 mm outside it.
 
 Scale. Source-to-tip centerlines repeat every shared segment once per tip, and a tree of N tips has
 ~N^2 crossings, so the literal loops are quadratic twice over. Nothing here changes a result: work
@@ -243,13 +258,23 @@ class _Tubes:
         return int(self._prefix[self.cell_start[cell] + sub])
 
 
+def _at_last_point(pts: np.ndarray, pc: float) -> bool:
+    """Is the split point at ``pc`` on the last segment of ``pts`` the last point itself? The test
+    _split_centerline applies before inserting a split point (squared distance <= the float tolerance)."""
+    p0, p1 = pts[-2], pts[-1]
+    q = np.array([p0[k] + pc * (p1[k] - p0[k]) for k in range(3)])
+    e = q - p1
+    return bool(e[0] * e[0] + e[1] * e[1] + e[2] * e[2] <= VTK_VMTK_FLOAT_TOL)
+
+
 def compute_centerline_splitting(cl: Centerlines, cell_id: int, radius: str = "MaximumInscribedSphereRadius",
-                                 vmtk_steps: bool = False, _tubes: _Tubes | None = None,
-                                 _cache: dict | None = None):
+                                 vmtk_steps: bool = False, vmtk_tip_exit: bool = False,
+                                 _tubes: _Tubes | None = None, _cache: dict | None = None):
     """vtkvmtkCenterlineBranchExtractor::ComputeCenterlineSplitting for one cell.
 
     Returns ``(sub_ids, pcoords, tract_blanking)``: the splitting points along the cell, sorted,
-    and one blanking flag per tract (``len(sub_ids) + 1``)."""
+    and one blanking flag per tract (``len(sub_ids) + 1``). A tube exit at the cell's last point
+    is not a split unless ``vmtk_tip_exit`` (see the module docstring)."""
     ids = cl.cells[cell_id]
     n = len(ids)
     pts = cl.points[ids]
@@ -277,6 +302,13 @@ def compute_centerline_splitting(cl: Centerlines, cell_id: int, radius: str = "M
             o = np.lexsort((pcs, ks))
             inter_sub = ks[o].tolist()
             inter_pc = pcs[o].tolist()
+        if not vmtk_tip_exit and inter_sub and inter_sub[-1] == n - 2:
+            # an exit that lands on the last point (SplitCenterline's duplicate test, same arithmetic)
+            # leaves nothing outside the tube: no split, else the last tract is that one point
+            keep = [k for k, (s, pc) in enumerate(zip(inter_sub, inter_pc))
+                    if not (s == n - 2 and _at_last_point(pts, pc))]
+            inter_sub = [inter_sub[k] for k in keep]
+            inter_pc = [inter_pc[k] for k in keep]
 
     # for each intersection, the point one sphere upstream (touching forward). The walk reads only
     # the cell's points 0..s+1 and their radii, so it is shared by cells with the same prefix (a
@@ -623,7 +655,7 @@ def _make_tract_ids_adjacent(cl_ids: np.ndarray, tract: np.ndarray) -> np.ndarra
 
 
 def _split_tracts(cl: Centerlines, radius: str, centerline_ids: str, tract_ids: str, blanking: str,
-                  vmtk_steps: bool, vmtk_float32: bool) -> Centerlines:
+                  vmtk_steps: bool, vmtk_float32: bool, vmtk_tip_exit: bool = False) -> Centerlines:
     """RequestData up to the grouping: every input cell split (ComputeCenterlineSplitting +
     SplitCenterline) and the pieces appended (vtkAppendPolyData): the tracts, before grouping."""
     cache: dict = {}
@@ -631,7 +663,7 @@ def _split_tracts(cl: Centerlines, radius: str, centerline_ids: str, tract_ids: 
     all_pts, all_src, cells, cl_col, tract_col, blank_col, src_cell = [], [], [], [], [], [], []
     off = 0
     for i in range(cl.n_cells):
-        sub, pc, bl = compute_centerline_splitting(cl, i, radius, vmtk_steps, tubes, cache)
+        sub, pc, bl = compute_centerline_splitting(cl, i, radius, vmtk_steps, vmtk_tip_exit, tubes, cache)
         P, src, pc_cells, tids, blanks = _split_centerline(cl, i, sub, pc, bl, vmtk_float32)
         all_pts.append(P)
         all_src.append(src)
@@ -659,13 +691,13 @@ def extract_branches(cl: Centerlines, radius: str = "MaximumInscribedSphereRadiu
                      group_ids: str = "GroupIds", centerline_ids: str = "CenterlineIds",
                      tract_ids: str = "TractIds", blanking: str = "Blanking", vmtk_steps: bool = False,
                      vmtk_merge: bool = False, vmtk_float32: bool = False,
-                     vmtk_last_tract: bool = False) -> Centerlines:
+                     vmtk_last_tract: bool = False, vmtk_tip_exit: bool = False) -> Centerlines:
     """vmtkbranchextractor: split each centerline where it leaves the other centerlines' tubes (and
     one sphere upstream, blanking the bifurcation tract in between), group the tracts by mutual
     tube containment, merge, and renumber groups and tracts. Returns a new :class:`Centerlines`.
 
-    ``vmtk_steps``, ``vmtk_merge``, ``vmtk_float32`` and ``vmtk_last_tract`` reproduce vmtk (see the
-    module docstring)."""
+    ``vmtk_steps``, ``vmtk_merge``, ``vmtk_float32``, ``vmtk_last_tract`` and ``vmtk_tip_exit``
+    reproduce vmtk (see the module docstring)."""
     if radius not in cl.point_data:
         raise KeyError(f"radius array {radius!r} not in point data")
     bad = ~np.isfinite(np.asarray(cl.point_data[radius], dtype=np.float64))
@@ -674,7 +706,8 @@ def extract_branches(cl: Centerlines, radius: str = "MaximumInscribedSphereRadiu
                          f"{int(np.flatnonzero(bad.reshape(len(bad), -1).any(axis=1))[0])}); vmtk's result "
                          "is meaningless there")
 
-    tracts = _split_tracts(cl, radius, centerline_ids, tract_ids, blanking, vmtk_steps, vmtk_float32)
+    tracts = _split_tracts(cl, radius, centerline_ids, tract_ids, blanking, vmtk_steps, vmtk_float32,
+                           vmtk_tip_exit)
     tracts.cell_data[group_ids] = _point_in_tube_group_tracts(tracts, cl.n_cells, radius, centerline_ids,
                                                               blanking, vmtk_last_tract)
     out = _merge_tracts(tracts, group_ids, centerline_ids, tract_ids, vmtk_merge)

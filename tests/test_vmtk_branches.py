@@ -322,6 +322,50 @@ def test_last_tract_defect_on_the_hairpin():
     assert ref.cell_data["GroupIds"].tolist() == [2, 0, 1, 2, 2]
 
 
+def _tip_exit_input():
+    from phantoms import tip_exit_pair
+    from thalweg.vmtk import centerline_attributes
+    return centerline_attributes(Centerlines.from_lines(*tip_exit_pair()))
+
+
+def test_tip_exit_is_not_a_split():
+    """The drifting line leaves the straight one's tube only within the last sub-step of its last
+    segment. vmtk splits there (the split point is the last point) and leaves a one-point last
+    tract, which bifurcation_vectors cannot take; the default keeps the line whole, in the tube
+    it never leaves before its end."""
+    from thalweg.vmtk import bifurcation_reference_systems, bifurcation_vectors
+    inp = _tip_exit_input()
+    n = len(inp.cells[1])
+    sub, pc, _ = B.compute_centerline_splitting(inp, 1, R, vmtk_tip_exit=True)
+    assert sub[-1] == n - 2 and pc[-1] > 1 - 1e-9                         # the split point is the tip
+    assert B.compute_centerline_splitting(inp, 1, R)[0] == []
+    vmtk = B.extract_branches(inp, vmtk_tip_exit=True)
+    assert [len(c) for c in vmtk.cells][-1] == 1
+    assert vmtk.cell_data["Blanking"].tolist() == [0, 1, 0, 0, 1, 0]
+    with pytest.raises(ValueError, match="1 point"):
+        bifurcation_vectors(vmtk, bifurcation_reference_systems(vmtk))
+    out = B.extract_branches(inp)
+    assert min(len(c) for c in out.cells) >= 2
+    assert out.cell_data["CenterlineIds"].tolist() == [0, 0, 0, 1]          # the drifting line: one tract
+    assert out.cell_data["GroupIds"].tolist() == [0, 1, 2, 0]               # grouped with the trunk
+    bifurcation_vectors(out, bifurcation_reference_systems(out))
+
+
+def test_tip_exit_off_the_last_point_still_splits():
+    """An exit before the last sub-step is a split as before: the tip moved 0.1 mm farther out."""
+    from phantoms import tip_exit_pair
+    from thalweg.vmtk import centerline_attributes
+    lines, radii = tip_exit_pair()
+    lines[1] = lines[1].copy()
+    lines[1][-1, 1] += 0.1
+    inp = centerline_attributes(Centerlines.from_lines(lines, radii))
+    a = B.extract_branches(inp)
+    b = B.extract_branches(inp, vmtk_tip_exit=True)
+    assert [c.tolist() for c in a.cells] == [c.tolist() for c in b.cells]
+    assert all(np.array_equal(a.cell_data[k], b.cell_data[k]) for k in INT_ARRAYS)
+    assert a.cell_data["CenterlineIds"].tolist().count(1) > 1
+
+
 def test_unsplit_centerline_is_float32_too():
     """A centerline with no splitting point goes through vtkPoints::DeepCopy into a float vtkPoints."""
     single = Path(__file__).parent / "fixtures" / "vmtk_oracle" / "single_line"
